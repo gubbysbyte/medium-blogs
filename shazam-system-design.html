@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>How Shazam Works: A High-Level System Design Deep Dive</title>
+<link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,600;1,400&family=IBM+Plex+Mono:wght@400;500&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet" />
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0d0d0d;
+    --surface: #141414;
+    --card: #1a1a1a;
+    --border: #2a2a2a;
+    --border-bright: #3a3a3a;
+    --text: #e8e4dc;
+    --muted: #8a8680;
+    --accent: #00d4aa;
+    --accent-dim: rgba(0, 212, 170, 0.12);
+    --accent-dim2: rgba(0, 212, 170, 0.06);
+    --amber: #f5a623;
+    --amber-dim: rgba(245, 166, 35, 0.1);
+    --blue: #4a9eff;
+    --blue-dim: rgba(74, 158, 255, 0.1);
+    --coral: #ff6b6b;
+    --coral-dim: rgba(255, 107, 107, 0.1);
+    --purple: #a78bfa;
+    --purple-dim: rgba(167, 139, 250, 0.1);
+    --font-body: 'DM Sans', sans-serif;
+    --font-serif: 'Lora', serif;
+    --font-mono: 'IBM Plex Mono', monospace;
+  }
+
+  html { background: var(--bg); color: var(--text); font-family: var(--font-body); }
+
+  body {
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 60px 24px 120px;
+    line-height: 1.75;
+    font-size: 17px;
+  }
+
+  /* HEADER */
+  .tag-row {
+    display: flex; gap: 8px; margin-bottom: 28px; flex-wrap: wrap;
+  }
+  .tag {
+    font-size: 11px; font-weight: 500; letter-spacing: 0.08em;
+    text-transform: uppercase; padding: 4px 10px;
+    border-radius: 4px; border: 1px solid;
+  }
+  .tag-green { color: var(--accent); border-color: rgba(0,212,170,0.3); background: var(--accent-dim); }
+  .tag-amber { color: var(--amber); border-color: rgba(245,166,35,0.3); background: var(--amber-dim); }
+  .tag-blue { color: var(--blue); border-color: rgba(74,158,255,0.3); background: var(--blue-dim); }
+
+  h1 {
+    font-family: var(--font-serif);
+    font-size: clamp(32px, 5vw, 48px);
+    font-weight: 600;
+    line-height: 1.2;
+    color: #f0ece4;
+    margin-bottom: 20px;
+    letter-spacing: -0.02em;
+  }
+
+  .subtitle {
+    font-size: 19px;
+    color: var(--muted);
+    font-family: var(--font-serif);
+    font-style: italic;
+    line-height: 1.6;
+    margin-bottom: 36px;
+    border-left: 2px solid var(--accent);
+    padding-left: 18px;
+  }
+
+  .meta {
+    display: flex; align-items: center; gap: 16px;
+    font-size: 13px; color: var(--muted);
+    padding-bottom: 36px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 52px;
+  }
+  .meta-dot { width: 3px; height: 3px; border-radius: 50%; background: var(--border-bright); }
+  .read-time { color: var(--accent); font-weight: 500; }
+
+  /* SECTION */
+  h2 {
+    font-family: var(--font-serif);
+    font-size: 28px;
+    font-weight: 600;
+    color: #f0ece4;
+    margin-top: 60px;
+    margin-bottom: 20px;
+    line-height: 1.3;
+  }
+  h2 .section-num {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--accent);
+    background: var(--accent-dim);
+    padding: 2px 8px;
+    border-radius: 4px;
+    margin-right: 12px;
+    vertical-align: middle;
+    letter-spacing: 0.05em;
+  }
+
+  h3 {
+    font-size: 17px; font-weight: 600; color: #d8d4cc;
+    margin-top: 32px; margin-bottom: 12px; letter-spacing: -0.01em;
+  }
+
+  p { margin-bottom: 20px; color: #c8c4bc; }
+
+  a { color: var(--accent); text-decoration: none; border-bottom: 1px solid rgba(0,212,170,0.3); }
+  a:hover { border-color: var(--accent); }
+
+  strong { color: #e8e4dc; font-weight: 600; }
+  em { font-style: italic; color: #b8b4ac; }
+
+  /* CALLOUT BOXES */
+  .callout {
+    border-radius: 8px;
+    padding: 18px 22px;
+    margin: 28px 0;
+    font-size: 15px;
+    line-height: 1.7;
+  }
+  .callout-green { background: var(--accent-dim2); border-left: 3px solid var(--accent); }
+  .callout-amber { background: var(--amber-dim); border-left: 3px solid var(--amber); }
+  .callout-blue { background: var(--blue-dim); border-left: 3px solid var(--blue); }
+  .callout-coral { background: var(--coral-dim); border-left: 3px solid var(--coral); }
+  .callout-purple { background: var(--purple-dim); border-left: 3px solid var(--purple); }
+  .callout .callout-label {
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em;
+    font-weight: 600; margin-bottom: 8px; display: block;
+  }
+  .callout-green .callout-label { color: var(--accent); }
+  .callout-amber .callout-label { color: var(--amber); }
+  .callout-blue .callout-label { color: var(--blue); }
+  .callout-coral .callout-label { color: var(--coral); }
+  .callout-purple .callout-label { color: var(--purple); }
+  .callout p { margin: 0; color: #b8b4ac; }
+
+  /* STAT GRID */
+  .stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 12px;
+    margin: 28px 0;
+  }
+  .stat-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px 20px;
+    text-align: center;
+  }
+  .stat-num {
+    font-family: var(--font-mono);
+    font-size: 26px;
+    font-weight: 500;
+    color: var(--accent);
+    display: block;
+    margin-bottom: 6px;
+  }
+  .stat-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.07em; }
+
+  /* DIAGRAM */
+  .diagram-wrap {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 28px 20px;
+    margin: 32px 0;
+    overflow-x: auto;
+  }
+  .diagram-title {
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em;
+    color: var(--muted); margin-bottom: 24px; font-weight: 500;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .diagram-title::before {
+    content: ''; display: inline-block; width: 6px; height: 6px;
+    border-radius: 50%; background: var(--accent);
+  }
+
+  /* ARCH FLOW */
+  .arch-flow {
+    display: flex; align-items: center; gap: 0;
+    flex-wrap: nowrap; overflow-x: auto;
+    padding: 8px 0;
+  }
+  .arch-node {
+    display: flex; flex-direction: column; align-items: center;
+    text-align: center; min-width: 96px;
+    padding: 14px 10px;
+    border-radius: 10px;
+    border: 1px solid;
+    flex-shrink: 0;
+  }
+  .arch-node .node-icon {
+    font-size: 22px; margin-bottom: 8px;
+  }
+  .arch-node .node-label {
+    font-size: 11px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.07em; margin-bottom: 2px;
+  }
+  .arch-node .node-sub {
+    font-size: 10px; opacity: 0.65;
+  }
+  .arch-arrow {
+    flex-shrink: 0; padding: 0 6px;
+    color: var(--border-bright); font-size: 18px;
+  }
+
+  .node-teal { background: rgba(0,212,170,0.08); border-color: rgba(0,212,170,0.25); color: #9ff0da; }
+  .node-amber { background: rgba(245,166,35,0.08); border-color: rgba(245,166,35,0.25); color: #f5c470; }
+  .node-blue { background: rgba(74,158,255,0.08); border-color: rgba(74,158,255,0.25); color: #7ab8ff; }
+  .node-coral { background: rgba(255,107,107,0.08); border-color: rgba(255,107,107,0.25); color: #ff9b9b; }
+  .node-purple { background: rgba(167,139,250,0.08); border-color: rgba(167,139,250,0.25); color: #c4b0fd; }
+  .node-gray { background: rgba(255,255,255,0.04); border-color: var(--border); color: var(--muted); }
+
+  /* PIPELINE STEPS */
+  .pipeline {
+    display: flex; flex-direction: column; gap: 0;
+    margin: 16px 0;
+  }
+  .pipeline-step {
+    display: flex; gap: 20px; align-items: flex-start;
+    padding: 18px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .pipeline-step:last-child { border-bottom: none; }
+  .step-num {
+    font-family: var(--font-mono);
+    font-size: 12px; font-weight: 500;
+    color: var(--accent); background: var(--accent-dim);
+    min-width: 32px; height: 32px;
+    border-radius: 6px;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+  .step-content h4 {
+    font-size: 14px; font-weight: 600; color: #e0dcd4; margin-bottom: 6px;
+  }
+  .step-content p { font-size: 14px; color: var(--muted); margin: 0; line-height: 1.6; }
+
+  /* STORAGE TABLE */
+  .db-table {
+    width: 100%; border-collapse: collapse;
+    font-size: 13px; font-family: var(--font-mono);
+    margin: 8px 0;
+  }
+  .db-table th {
+    text-align: left; padding: 8px 12px;
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--muted); border-bottom: 1px solid var(--border);
+    font-weight: 500;
+  }
+  .db-table td {
+    padding: 8px 12px; border-bottom: 1px solid var(--border);
+    color: #b8b4ac; vertical-align: top;
+  }
+  .db-table tr:last-child td { border-bottom: none; }
+  .db-table .col-name { color: var(--blue); }
+  .db-table .col-type { color: var(--amber); }
+  .db-table .col-key { color: var(--accent); }
+
+  /* SCALE GRID */
+  .scale-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 14px;
+    margin: 20px 0;
+  }
+  .scale-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 18px;
+  }
+  .scale-card-title {
+    font-size: 12px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: 0.08em; margin-bottom: 10px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .scale-card-title .dot {
+    width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+  }
+  .scale-card ul {
+    padding-left: 0; list-style: none;
+  }
+  .scale-card ul li {
+    font-size: 13px; color: var(--muted);
+    padding: 3px 0;
+    display: flex; align-items: flex-start; gap: 8px;
+    line-height: 1.5;
+  }
+  .scale-card ul li::before {
+    content: '—'; color: var(--border-bright); flex-shrink: 0;
+  }
+
+  /* DIVIDER */
+  .divider {
+    border: none; border-top: 1px solid var(--border);
+    margin: 56px 0;
+  }
+
+  /* FOOTER */
+  .footer {
+    margin-top: 72px;
+    padding-top: 32px;
+    border-top: 1px solid var(--border);
+    font-size: 14px;
+    color: var(--muted);
+    line-height: 1.8;
+  }
+  .footer strong { color: var(--text); }
+
+  /* CODE */
+  code {
+    font-family: var(--font-mono); font-size: 13px;
+    background: rgba(255,255,255,0.06);
+    padding: 2px 6px; border-radius: 4px;
+    color: var(--amber);
+  }
+
+  /* FORMULA */
+  .formula-box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 20px 24px;
+    margin: 24px 0;
+    text-align: center;
+  }
+  .formula-box .formula {
+    font-family: var(--font-mono);
+    font-size: 18px;
+    color: var(--accent);
+    margin-bottom: 8px;
+  }
+  .formula-box .formula-desc {
+    font-size: 13px; color: var(--muted);
+  }
+
+  /* LAYER DIAGRAM */
+  .layer-stack {
+    display: flex; flex-direction: column; gap: 3px;
+    margin: 16px 0;
+  }
+  .layer {
+    display: flex; align-items: center; gap: 16px;
+    padding: 12px 16px; border-radius: 6px;
+    font-size: 13px;
+  }
+  .layer-label { font-weight: 600; min-width: 120px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+  .layer-detail { color: var(--muted); font-size: 13px; }
+  .layer-1 { background: rgba(0,212,170,0.10); }
+  .layer-2 { background: rgba(74,158,255,0.08); }
+  .layer-3 { background: rgba(167,139,250,0.08); }
+  .layer-4 { background: rgba(245,166,35,0.08); }
+  .layer-5 { background: rgba(255,107,107,0.08); }
+
+  @media (max-width: 600px) {
+    body { padding: 40px 16px 80px; font-size: 16px; }
+    .arch-flow { gap: 0; }
+    .arch-node { min-width: 76px; padding: 10px 6px; }
+    .arch-node .node-label { font-size: 9px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="tag-row">
+  <span class="tag tag-green">System Design</span>
+  <span class="tag tag-amber">Audio Engineering</span>
+  <span class="tag tag-blue">Distributed Systems</span>
+</div>
+
+<h1>How Shazam Identifies Any Song in Under 3 Seconds</h1>
+
+<p class="subtitle">A high-level system design breakdown of the world's most impressive audio recognition platform — from microphone input to sub-second database lookups at global scale.</p>
+
+<div class="meta">
+  <span>System Design Series</span>
+  <span class="meta-dot"></span>
+  <span class="read-time">12 min read</span>
+  <span class="meta-dot"></span>
+  <span>Deep Dive</span>
+</div>
+
+<p>You're in a café. A song you've heard a hundred times is playing, but you can't name it. You open Shazam, hold up your phone for five seconds, and boom — artist, title, album, Spotify link. All of it, in under three seconds.</p>
+
+<p>Behind that seemingly magical experience is one of the most elegant distributed systems ever built: a pipeline that transforms raw audio into a mathematical fingerprint, searches billions of records instantly, and returns a confident result even through noise, distortion, and poor signal.</p>
+
+<p>This post tears it apart, layer by layer.</p>
+
+<div class="stat-grid">
+  <div class="stat-card">
+    <span class="stat-num">20M+</span>
+    <span class="stat-label">Identifications / day</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-num">&lt;3s</span>
+    <span class="stat-label">End-to-end latency</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-num">95%+</span>
+    <span class="stat-label">Accuracy in noisy envs</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-num">23K+</span>
+    <span class="stat-label">Recognitions / minute</span>
+  </div>
+</div>
+
+---
+
+<h2><span class="section-num">01</span>The Problem Statement</h2>
+
+<p>Before designing anything, let's frame the problem correctly. Shazam is <em>not</em> doing a raw audio comparison. Comparing two audio files byte-by-byte would be impossibly slow and completely brittle — a slight change in volume, background noise, or sample rate would break the match.</p>
+
+<p>The real problem is: <strong>given a short, noisy, partial audio clip, find its best match in a database of tens of millions of songs — in under a second.</strong></p>
+
+<div class="callout callout-amber">
+  <span class="callout-label">⚠ Key constraint</span>
+  <p>The query audio is imperfect: recorded via microphone in a noisy room, compressed, possibly at a different playback speed. The system must be <strong>noise-resilient</strong>, <strong>offset-agnostic</strong> (the clip can start at any point in the song), and <strong>blazing fast</strong>.</p>
+</div>
+
+<p>The solution has two distinct halves: <strong>offline ingestion</strong> (building the fingerprint database) and <strong>online recognition</strong> (matching a query in real time). Let's start with the math.</p>
+
+
+<h2><span class="section-num">02</span>The Algorithm: Audio Fingerprinting</h2>
+
+<h3>Step 1 — The Spectrogram</h3>
+
+<p>Audio is a time-series signal — amplitude over time. That's not searchable. Shazam's first move is to convert audio into a <strong>spectrogram</strong>: a 2D representation of frequency over time.</p>
+
+<p>This is done with the <strong>Short-Time Fourier Transform (STFT)</strong>. The audio is sliced into small overlapping windows (typically 10–20ms each), and for each window, an FFT is computed. The result is a heatmap where:</p>
+
+<ul style="padding-left: 22px; margin-bottom: 20px; color: #b0aca4; font-size: 15px;">
+  <li style="margin-bottom: 8px;"><strong>X-axis:</strong> Time (each column = one FFT window)</li>
+  <li style="margin-bottom: 8px;"><strong>Y-axis:</strong> Frequency (Hz)</li>
+  <li style="margin-bottom: 8px;"><strong>Intensity:</strong> Amplitude at that time-frequency point</li>
+</ul>
+
+<div class="callout callout-green">
+  <span class="callout-label">Why this works</span>
+  <p>Loud, bright points in a spectrogram — called <em>constellation points</em> — represent dominant frequency components. These survive compression, noise, and recording distortion far better than the raw waveform. Two different recordings of the same song will produce near-identical constellation patterns.</p>
+</div>
+
+<h3>Step 2 — Peak Extraction</h3>
+
+<p>Not every point in the spectrogram matters. Shazam extracts <strong>local maxima</strong> — points that are more intense than their neighbors in both the time and frequency dimensions. These are the "loudest notes" in each spectral neighborhood.</p>
+
+<p>A typical 10-second clip might yield 200–400 peaks. That's already a massive dimensionality reduction from the full spectrogram, and these peaks are extremely robust to noise.</p>
+
+<h3>Step 3 — Combinatorial Hashing</h3>
+
+<p>Here's where the real cleverness happens. Shazam doesn't just store individual peaks — it encodes the <em>relationships between pairs of peaks</em>.</p>
+
+<p>For each "anchor" peak, Shazam looks at nearby peaks in a <em>target zone</em> (a defined window of time and frequency ahead of the anchor) and creates a hash for each pair:</p>
+
+<div class="formula-box">
+  <div class="formula">hash = f(freq₁, freq₂, Δtime)</div>
+  <div class="formula-desc">Where freq₁ = anchor frequency, freq₂ = target frequency, Δtime = time delta between the two peaks</div>
+</div>
+
+<p>This hash encodes three pieces of information simultaneously. The result is a sparse, highly distinctive fingerprint. A single peak carries minimal information; a peak <em>pair</em> captures the structure of the audio at a micro-level.</p>
+
+<div class="diagram-wrap">
+  <div class="diagram-title">audio fingerprinting pipeline</div>
+  <div class="arch-flow">
+    <div class="arch-node node-gray">
+      <div class="node-icon">🎵</div>
+      <div class="node-label">Raw Audio</div>
+      <div class="node-sub">PCM / MP3</div>
+    </div>
+    <div class="arch-arrow">→</div>
+    <div class="arch-node node-blue">
+      <div class="node-icon">📊</div>
+      <div class="node-label">STFT</div>
+      <div class="node-sub">Spectrogram</div>
+    </div>
+    <div class="arch-arrow">→</div>
+    <div class="arch-node node-amber">
+      <div class="node-icon">🔝</div>
+      <div class="node-label">Peak Extract</div>
+      <div class="node-sub">Local maxima</div>
+    </div>
+    <div class="arch-arrow">→</div>
+    <div class="arch-node node-coral">
+      <div class="node-icon">#️⃣</div>
+      <div class="node-label">Hash Pairs</div>
+      <div class="node-sub">Combinatorial</div>
+    </div>
+    <div class="arch-arrow">→</div>
+    <div class="arch-node node-teal">
+      <div class="node-icon">🗃</div>
+      <div class="node-label">Fingerprint</div>
+      <div class="node-sub">Sparse index</div>
+    </div>
+  </div>
+</div>
+
+
+<h2><span class="section-num">03</span>Offline Ingestion Pipeline</h2>
+
+<p>Before Shazam can identify anything, it needs a reference database. When a new song is added to the catalog, it goes through the full fingerprinting pipeline above, and every resulting hash is stored in the database alongside its metadata:</p>
+
+<div class="diagram-wrap">
+  <div class="diagram-title">ingestion record schema</div>
+  <table class="db-table">
+    <thead>
+      <tr>
+        <th>Field</th>
+        <th>Type</th>
+        <th>Role</th>
+        <th>Notes</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="col-key">hash</td>
+        <td class="col-type">UINT32</td>
+        <td>Primary lookup key</td>
+        <td>Indexed; encodes freq₁, freq₂, Δt</td>
+      </tr>
+      <tr>
+        <td class="col-name">song_id</td>
+        <td class="col-type">UUID</td>
+        <td>Track identifier</td>
+        <td>FK to song metadata table</td>
+      </tr>
+      <tr>
+        <td class="col-name">time_offset</td>
+        <td class="col-type">UINT16</td>
+        <td>Temporal anchor</td>
+        <td>Offset (ms) from song start</td>
+      </tr>
+      <tr>
+        <td class="col-name">anchor_freq</td>
+        <td class="col-type">UINT16</td>
+        <td>Peak context</td>
+        <td>Hz of anchor peak</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Each song generates <strong>thousands of hash records</strong>. With 100 million songs in the catalog, the fingerprint table contains hundreds of billions of rows. This is why the database layer is the most architecturally complex part of the system.</p>
+
+<div class="callout callout-blue">
+  <span class="callout-label">Scale math</span>
+  <p>A typical 3-minute song produces ~10,000–50,000 hashes. At 100M songs, that's up to 5 trillion records. Even at 32 bytes per record, that's ~160TB of fingerprint data — before replication.</p>
+</div>
+
+
+<h2><span class="section-num">04</span>Online Recognition: Real-Time Query Flow</h2>
+
+<p>When you tap the Shazam button, here's what happens — end to end:</p>
+
+<div class="diagram-wrap">
+  <div class="diagram-title">real-time query pipeline</div>
+  <div class="pipeline">
+    <div class="pipeline-step">
+      <div class="step-num">01</div>
+      <div class="step-content">
+        <h4>Audio Capture (Client, ~5s)</h4>
+        <p>Mobile mic captures PCM audio at 11.025 kHz mono. The client immediately begins local preprocessing — downsampling, noise gate, silence trimming — to reduce payload size.</p>
+      </div>
+    </div>
+    <div class="pipeline-step">
+      <div class="step-num">02</div>
+      <div class="step-content">
+        <h4>Client-Side Fingerprinting</h4>
+        <p>The spectrogram + peak extraction + hashing runs <em>on-device</em>. Only the resulting hash list (~200–400 hashes) is sent to the server — not the raw audio. This keeps network payload small (&lt;10KB).</p>
+      </div>
+    </div>
+    <div class="pipeline-step">
+      <div class="step-num">03</div>
+      <div class="step-content">
+        <h4>API Gateway + Load Balancer</h4>
+        <p>The hash list hits Shazam's API layer. Requests are rate-limited, authenticated, and routed to the nearest recognition cluster (US East, Europe, Asia Pacific).</p>
+      </div>
+    </div>
+    <div class="pipeline-step">
+      <div class="step-num">04</div>
+      <div class="step-content">
+        <h4>Hash Lookup (O(1) per hash)</h4>
+        <p>Each query hash is looked up in the distributed hashmap. The DB returns a list of <code>(song_id, time_offset)</code> candidates for each hash. This is the core of why Shazam is fast — individual lookups are constant time.</p>
+      </div>
+    </div>
+    <div class="pipeline-step">
+      <div class="step-num">05</div>
+      <div class="step-content">
+        <h4>Temporal Coherence Voting</h4>
+        <p>Raw hash matches return thousands of candidates. The system resolves the correct match by finding which <code>song_id</code> has the most temporally consistent matches — i.e., the delta between query time offsets and DB time offsets is constant, confirming the same song and a fixed position within it.</p>
+      </div>
+    </div>
+    <div class="pipeline-step">
+      <div class="step-num">06</div>
+      <div class="step-content">
+        <h4>Confidence Scoring &amp; Response</h4>
+        <p>The top candidate is scored. If confidence clears a threshold (typically a minimum number of coherent hash matches), the song is returned. Otherwise the API returns "no match." Metadata is fetched from a separate, CDN-cached song metadata service.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="callout callout-green">
+  <span class="callout-label">The elegance of temporal coherence</span>
+  <p>This step is what makes Shazam offset-agnostic. Since your clip could start at any moment in the song, the <em>absolute</em> timestamps don't matter — only the <em>relative</em> deltas. If hash A from your clip is 2 seconds before hash B in both your clip and the database entry, that's a genuine match. The system finds the song that has the highest count of such temporally consistent pairs.</p>
+</div>
+
+
+<h2><span class="section-num">05</span>Database Architecture</h2>
+
+<p>The fingerprint store is the most challenging piece of the system. It needs to serve O(1) lookups at massive concurrency, survive regional failures, and store hundreds of billions of records efficiently.</p>
+
+<h3>Data partitioning strategy</h3>
+<p>The fingerprint table is sharded across many nodes. Sharding can be done by:</p>
+
+<div class="scale-grid">
+  <div class="scale-card">
+    <div class="scale-card-title">
+      <div class="dot" style="background: var(--accent)"></div>
+      <span style="color: var(--accent)">Hash Prefix Sharding</span>
+    </div>
+    <ul>
+      <li>Route by first N bits of hash</li>
+      <li>Even distribution by design</li>
+      <li>Simple routing logic</li>
+      <li>Default choice for new systems</li>
+    </ul>
+  </div>
+  <div class="scale-card">
+    <div class="scale-card-title">
+      <div class="dot" style="background: var(--amber)"></div>
+      <span style="color: var(--amber)">Geographic Sharding</span>
+    </div>
+    <ul>
+      <li>US, EU, APAC replica sets</li>
+      <li>Reduces cross-region latency</li>
+      <li>Local catalogs prioritized</li>
+      <li>Full catalog mirrored per region</li>
+    </ul>
+  </div>
+  <div class="scale-card">
+    <div class="scale-card-title">
+      <div class="dot" style="background: var(--blue)"></div>
+      <span style="color: var(--blue)">Hot/Cold Tiering</span>
+    </div>
+    <ul>
+      <li>Popular songs kept in RAM</li>
+      <li>Older catalog offloaded to disk</li>
+      <li>LRU eviction policy</li>
+      <li>Massive latency reduction for top tracks</li>
+    </ul>
+  </div>
+</div>
+
+<h3>Why NoSQL over RDBMS?</h3>
+<p>The fingerprint store is purely a key-value lookup: <code>hash → [(song_id, offset), ...]</code>. There are no relational joins needed at query time. A purpose-built key-value store (or a NoSQL database with hash-indexed secondary stores) is vastly more efficient here than a traditional relational DB under this query pattern and volume.</p>
+
+<p>The song <em>metadata</em> store (title, artist, album art, external links) is separate and smaller — a relational DB or document store works well here, with heavy CDN caching in front of it.</p>
+
+<h2><span class="section-num">06</span>Full System Architecture</h2>
+
+<div class="diagram-wrap">
+  <div class="diagram-title">high-level component map</div>
+  <div class="layer-stack">
+    <div class="layer layer-1" style="color: #9ff0da;">
+      <div class="layer-label" style="color: var(--accent)">Client Layer</div>
+      <div class="layer-detail">iOS / Android app → local FFT + peak extraction + hashing → HTTPS request with hash list</div>
+    </div>
+    <div class="layer layer-2" style="color: #7ab8ff;">
+      <div class="layer-label" style="color: var(--blue)">Edge / API Layer</div>
+      <div class="layer-detail">CDN → Global Load Balancer → Regional API Gateways → Auth + Rate Limit → Recognition Services</div>
+    </div>
+    <div class="layer layer-3" style="color: #c4b0fd;">
+      <div class="layer-label" style="color: var(--purple)">Recognition Layer</div>
+      <div class="layer-detail">Stateless query workers → Parallel hash lookups → Temporal coherence scoring → Confidence evaluation</div>
+    </div>
+    <div class="layer layer-4" style="color: #f5c470;">
+      <div class="layer-label" style="color: var(--amber)">Storage Layer</div>
+      <div class="layer-detail">Sharded fingerprint KV store (hot shards in RAM, cold on NVMe) + Replicated song metadata DB</div>
+    </div>
+    <div class="layer layer-5" style="color: #ff9b9b;">
+      <div class="layer-label" style="color: var(--coral)">Data Platform</div>
+      <div class="layer-detail">Ingestion pipeline → Fingerprint generation workers → Catalog update queue → Analytics &amp; geo-temporal insights</div>
+    </div>
+  </div>
+</div>
+
+
+<h2><span class="section-num">07</span>Scalability Deep Dive</h2>
+
+<div class="scale-grid">
+  <div class="scale-card">
+    <div class="scale-card-title">
+      <div class="dot" style="background: var(--accent)"></div>
+      <span style="color: var(--accent)">Read Scalability</span>
+    </div>
+    <ul>
+      <li>Recognition workers are fully stateless</li>
+      <li>Horizontal scaling behind LB</li>
+      <li>Hash lookups are embarrassingly parallel</li>
+      <li>Each hash hits a different shard independently</li>
+    </ul>
+  </div>
+  <div class="scale-card">
+    <div class="scale-card-title">
+      <div class="dot" style="background: var(--purple)"></div>
+      <span style="color: var(--purple)">Write Scalability</span>
+    </div>
+    <ul>
+      <li>Song ingestion is async batch job</li>
+      <li>Queue-backed (Kafka or SQS)</li>
+      <li>Fingerprint workers scale independently</li>
+      <li>No impact on real-time read path</li>
+    </ul>
+  </div>
+  <div class="scale-card">
+    <div class="scale-card-title">
+      <div class="dot" style="background: var(--amber)"></div>
+      <span style="color: var(--amber)">Peak Load Handling</span>
+    </div>
+    <ul>
+      <li>Auto-scaling recognition clusters</li>
+      <li>Pre-warmed capacity for live events</li>
+      <li>Circuit breakers on DB connections</li>
+      <li>Query caching for repeated clips</li>
+    </ul>
+  </div>
+  <div class="scale-card">
+    <div class="scale-card-title">
+      <div class="dot" style="background: var(--blue)"></div>
+      <span style="color: var(--blue)">Fault Tolerance</span>
+    </div>
+    <ul>
+      <li>Multi-region active-active</li>
+      <li>DB replicas per shard (3x min)</li>
+      <li>Graceful degradation to cached results</li>
+      <li>Retry logic baked into client SDK</li>
+    </ul>
+  </div>
+</div>
+
+
+<h2><span class="section-num">08</span>The Clever Parts — Design Decisions Worth Stealing</h2>
+
+<div class="callout callout-teal" style="background: rgba(0,212,170,0.06); border-left: 3px solid var(--accent); padding: 18px 22px; margin: 20px 0; border-radius: 8px;">
+  <span class="callout-label" style="color: var(--accent); font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; font-weight: 600; display: block; margin-bottom: 8px;">Design Insight #1</span>
+  <p style="margin: 0; color: #b8b4ac; font-size: 15px;"><strong style="color: #e8e4dc;">Push compute to the client.</strong> Running FFT and hashing on-device reduces the server payload from ~500KB of audio to ~10KB of hashes. This cuts bandwidth costs by 50× and improves latency significantly on mobile networks.</p>
+</div>
+
+<div class="callout callout-purple" style="background: rgba(167,139,250,0.08); border-left: 3px solid var(--purple); padding: 18px 22px; margin: 20px 0; border-radius: 8px;">
+  <span class="callout-label" style="color: var(--purple); font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; font-weight: 600; display: block; margin-bottom: 8px;">Design Insight #2</span>
+  <p style="margin: 0; color: #b8b4ac; font-size: 15px;"><strong style="color: #e8e4dc;">The hash is the index.</strong> By designing the fingerprint hash to be the database lookup key itself, there's no secondary index needed. The data structure <em>is</em> the query plan.</p>
+</div>
+
+<div class="callout callout-amber">
+  <span class="callout-label">Design Insight #3</span>
+  <p><strong>Noise-resilience via redundancy, not precision.</strong> No single hash needs to match perfectly — even in a noisy recording, enough hashes survive intact to vote the correct song to the top. This is probabilistic matching done right.</p>
+</div>
+
+<div class="callout callout-blue">
+  <span class="callout-label">Design Insight #4</span>
+  <p><strong>Separate hot and cold paths completely.</strong> The 20M daily recognitions mostly cluster around a small fraction of popular songs. Keeping those hot shards in RAM turns what would be disk I/O into memory lookups — dropping P99 latency by orders of magnitude.</p>
+</div>
+
+<div class="callout callout-coral">
+  <span class="callout-label">Design Insight #5</span>
+  <p><strong>Geo-temporal metadata as a product.</strong> Every recognition event carries implicit location and time data. Shazam turned this into a real business — surfacing breakout tracks in specific cities before they chart nationally. The operational data <em>is</em> the analytics product.</p>
+</div>
+
+
+<h2><span class="section-num">09</span>Key Trade-offs</h2>
+
+<p>No system is free of trade-offs. Here's what Shazam optimized for and what it sacrificed:</p>
+
+<div class="diagram-wrap">
+  <div class="diagram-title">trade-off matrix</div>
+  <table class="db-table" style="font-family: var(--font-body);">
+    <thead>
+      <tr>
+        <th>Decision</th>
+        <th>Optimizes For</th>
+        <th>Cost</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Client-side hashing</strong></td>
+        <td style="color: var(--accent)">Bandwidth, latency</td>
+        <td style="color: var(--coral)">Battery, CPU on low-end devices</td>
+      </tr>
+      <tr>
+        <td><strong>Combinatorial hash pairs</strong></td>
+        <td style="color: var(--accent)">Noise resilience, uniqueness</td>
+        <td style="color: var(--coral)">Storage (10K+ hashes/song)</td>
+      </tr>
+      <tr>
+        <td><strong>NoSQL KV for fingerprints</strong></td>
+        <td style="color: var(--accent)">O(1) lookup speed</td>
+        <td style="color: var(--coral)">No complex queries, joins impossible</td>
+      </tr>
+      <tr>
+        <td><strong>Hot/cold storage tiering</strong></td>
+        <td style="color: var(--accent)">Latency for popular songs</td>
+        <td style="color: var(--coral)">Memory costs for hot tier</td>
+      </tr>
+      <tr>
+        <td><strong>Probabilistic voting</strong></td>
+        <td style="color: var(--accent)">False negative resilience</td>
+        <td style="color: var(--coral)">Marginal false positive risk</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+
+<h2><span class="section-num">10</span>What Would I Change If Building This Today?</h2>
+
+<p>Shazam's core algorithm is from a 2003 paper by Avery Li-Chun Wang. It's held up remarkably well, but building this in 2026, I'd consider a few additions:</p>
+
+<div class="pipeline">
+  <div class="pipeline-step">
+    <div class="step-num" style="background: var(--purple-dim); color: var(--purple);">+</div>
+    <div class="step-content">
+      <h4>Neural audio embeddings as a fallback</h4>
+      <p>For heavily remixed or hummed queries (à la SoundHound), a neural embedding model (trained on contrastive audio pairs) can match songs the hash approach misses. This is a second-pass fallback — expensive but accurate.</p>
+    </div>
+  </div>
+  <div class="pipeline-step">
+    <div class="step-num" style="background: var(--blue-dim); color: var(--blue);">+</div>
+    <div class="step-content">
+      <h4>Edge inference for fingerprinting</h4>
+      <p>Deploying quantized FFT + peak extraction models to an on-device ML runtime (CoreML / TFLite) would make the client pipeline faster and more battery-efficient than running raw DSP code.</p>
+    </div>
+  </div>
+  <div class="pipeline-step">
+    <div class="step-num" style="background: var(--amber-dim); color: var(--amber);">+</div>
+    <div class="step-content">
+      <h4>Vector database for catalog exploration</h4>
+      <p>Audio embeddings in a vector DB (pgvector or Pinecone) would enable "find songs that sound similar" — a new product surface that the hash approach fundamentally cannot support.</p>
+    </div>
+  </div>
+  <div class="pipeline-step">
+    <div class="step-num" style="background: var(--coral-dim); color: var(--coral);">+</div>
+    <div class="step-content">
+      <h4>Streaming fingerprint updates</h4>
+      <p>New songs could be ingested via a Kafka → Flink → fingerprint store pipeline in near real-time, rather than batch jobs — enabling recognition of tracks minutes after they drop.</p>
+    </div>
+  </div>
+</div>
+
+
+<hr class="divider" />
+
+<h2><span class="section-num">TL;DR</span>The One-Paragraph Summary</h2>
+
+<p>Shazam converts audio into a sparse set of frequency-pair hashes on the client, sends those hashes to a distributed key-value store where each lookup is O(1), then uses temporal coherence voting to identify which song produces the highest number of time-consistent matches. The system handles 20M+ daily queries under 3 seconds by keeping popular song fingerprints hot in RAM, sharding the fingerprint DB by hash prefix, running stateless recognition workers behind a regional load balancer, and separating the read path entirely from the write (ingestion) path.</p>
+
+<div class="callout callout-green">
+  <span class="callout-label">The core insight</span>
+  <p>Shazam's brilliance isn't distributed systems wizardry — it's the fingerprint representation itself. By transforming the problem from "compare audio" to "look up hashes," a computationally intractable search becomes a simple database query. <em>Representation is everything.</em></p>
+</div>
+
+<div class="footer">
+  <p><strong>Thanks for reading.</strong> If this kind of system design breakdown is useful to you, follow for more deep dives on audio systems, distributed databases, and real-time infrastructure. Next up: how Spotify's audio recommendation pipeline works at scale.</p>
+  <br/>
+  <p style="font-size: 13px;">References: Avery Li-Chun Wang, "An Industrial-Strength Audio Search Algorithm," ISMIR 2003 · Apple / Shazam Engineering · Towards Data Science: <em>The Five-Second Fingerprint</em></p>
+</div>
+
+</body>
+</html>
